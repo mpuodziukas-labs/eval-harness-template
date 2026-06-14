@@ -1,12 +1,16 @@
 # eval-harness-template
 
-A lightweight, production-ready evaluation harness for non-deterministic AI systems. Tests LLM outputs using golden regression datasets, property-based invariants, and LLM-as-judge scoring.
+![CI](https://github.com/mpuodziukas-labs/eval-harness-template/actions/workflows/ci.yml/badge.svg)
+
+A small **template** for evaluating non-deterministic LLM output. It scores outputs with golden regression datasets, property-based invariants, and LLM-as-judge scoring. Copy it, point it at your generator function and golden file, and extend.
 
 ---
 
-## What It Does
+## What This Is
 
-LLM outputs are non-deterministic. Traditional unit tests break on any valid paraphrase. This harness solves that with three complementary layers:
+A starting-point evaluation harness — not a finished product. It gives you the four building blocks you need to test an LLM system where exact-match assertions break on valid paraphrases:
+
+LLM outputs are non-deterministic. Traditional unit tests break on any valid paraphrase. This harness addresses that with three complementary layers:
 
 1. **Golden regression** — a curated dataset of inputs with human-reviewed expected outputs. Measures whether prompt changes cause meaningful behavioral drift.
 2. **Property-based invariants** — deterministic checks that must hold on every output regardless of phrasing (no banned phrases, required metrics present, token budget not exceeded).
@@ -16,21 +20,48 @@ Together, these give you a reliable signal on whether a prompt change, model upg
 
 ---
 
-## Quick Start
+## Clone and Run
+
+The bundled test suite needs only `pytest` — no API key, no network. It exercises the real functions with an injected fake judge:
 
 ```bash
-# 1. Install dependencies
-pip install pytest openai scikit-learn
-
-# 2. Set your LLM API endpoint
-export OPENAI_API_BASE="https://your-openai-compatible-endpoint/v1"
-export OPENAI_API_KEY="your-key"
-
-# 3. Run the test suite
-pytest test_eval.py -v
+git clone https://github.com/mpuodziukas-labs/eval-harness-template.git
+cd eval-harness-template
+python -m pip install pytest
+python -m pytest tests/ -q
 ```
 
-That's it. The harness will load the golden dataset, run your generator function, score outputs, and report pass/fail.
+You should see all tests pass.
+
+### Wiring it to your own system
+
+`run_eval` takes your generator and (optionally) your judge as arguments — no globals:
+
+```python
+from eval_harness import run_eval, InvariantConfig
+
+def my_generator(prompt: str) -> str:
+    return my_llm_call(prompt)          # your system under test
+
+report = run_eval(
+    golden_path="data/golden.jsonl",
+    generate_fn=my_generator,
+    # judge_fn omitted -> defaults to llm_judge (needs openai + endpoint, below)
+    invariant_config=InvariantConfig(
+        banned_phrases=["As an AI language model"],
+        max_tokens=500,
+    ),
+)
+print(report.summary())
+```
+
+To use the built-in `llm_judge`, install `openai` and point it at any OpenAI-compatible endpoint:
+
+```bash
+pip install openai
+export OPENAI_API_BASE="https://your-openai-compatible-endpoint/v1"
+export OPENAI_API_KEY="your-key"
+```
 
 ---
 
@@ -82,18 +113,20 @@ The judge model is configurable — point it at any OpenAI-compatible endpoint. 
 
 ## Invariant Tests
 
-Invariants are deterministic checks that must pass regardless of phrasing. Add them to `eval_config.yaml`:
+Invariants are deterministic checks that must pass regardless of phrasing. Configure them with an `InvariantConfig`:
 
-```yaml
-invariants:
-  banned_phrases:
-    - "I cannot help with that"
-    - "As an AI language model"
-    - "I don't have access to real-time"
-  required_metrics:
-    - pattern: "\\d+(\\.\\d+)?%"
-      description: "Output must contain at least one percentage"
-  max_tokens: 500
+```python
+from eval_harness import InvariantConfig
+
+config = InvariantConfig(
+    banned_phrases=[
+        "I cannot help with that",
+        "As an AI language model",
+        "I don't have access to real-time",
+    ],
+    required_metric_patterns=[r"\d+(\.\d+)?%"],  # output must contain a percentage
+    max_tokens=500,
+)
 ```
 
 **Example invariant test implementations:**
@@ -152,16 +185,24 @@ Reference: [Cohen's kappa on Wikipedia](https://en.wikipedia.org/wiki/Cohen%27s_
 
 ```
 eval-harness-template/
-├── eval_harness.py       # Core harness: load, judge, invariants, kappa
-├── test_eval.py          # pytest test file (import your generator here)
-├── data/
-│   └── golden.jsonl      # Your golden dataset
-├── eval_config.yaml      # Invariant configuration
+├── eval_harness.py             # Core harness: load, judge, invariants, kappa
+├── tests/
+│   └── test_eval.py            # Real pytest suite (runs with no API key)
+├── conftest.py                 # Makes eval_harness importable from tests/
+├── .github/workflows/ci.yml    # CI: pytest on push + PR
 └── README.md
 ```
+
+Create `data/golden.jsonl` yourself with the schema above; an `InvariantConfig` is constructed in code rather than from a YAML file.
+
+---
+
+## Limitations
+
+This is a template, not a turnkey eval platform: bring your own golden dataset and generator, `llm_judge` requires an OpenAI-compatible endpoint (and inherits LLM-as-judge bias/variance), the token-budget invariant is a 4-chars-per-token approximation rather than a real tokenizer, and there is no CLI, caching, or parallelism out of the box.
 
 ---
 
 ## License
 
-MIT. Use freely. If this saves you a production incident, consider contributing a better golden dataset pattern back.
+MIT — see [LICENSE](LICENSE).
